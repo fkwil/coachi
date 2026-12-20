@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#111418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="coachi">
+<title>coachi</title>
+<!-- use-credentials: the box's web server asks for a login, also for the manifest -->
+<link rel="manifest" href="manifest.json" crossorigin="use-credentials">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+  :root { --bg:#111418; --fg:#eef1f4; --dim:#7d8792; --panel:#1c2128; --line:#2c333c; --acc:#ffb300; --ok:#43a047; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; min-height:100%; user-select:none; -webkit-user-select:none;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  button { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:10px 14px; cursor:pointer; touch-action:manipulation; }
+  button:active { filter:brightness(1.4); }
+  button.on { background:#2b3a4d; border-color:#5b8bd0; }
+
+  /* beat dots */
+  #dots { display:flex; justify-content:center; gap:10px; padding:14px 10px 6px; flex-wrap:wrap; }
+  .dot { width:22px; height:22px; border-radius:50%; background:#2a3038; transition:background .05s; }
+  .dot.one { width:30px; height:30px; margin-top:-4px; }
+  .dot.now { background:var(--fg); }
+  .dot.one.now { background:var(--acc); }
+  .dot.warn { box-shadow:0 0 0 4px var(--acc); }
+
+  /* stage: the cue */
+  #stage { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:40vh;
+    margin:6px 10px; border-radius:20px; position:relative; overflow:hidden; transition:background .08s; }
+  #cue { font-weight:800; font-size:min(42vw, 34vh); line-height:1; text-align:center; word-break:break-word; }
+  #cue.word { font-size:min(18vw, 16vh); }
+  #cue.idle { color:#39414b; }
+  #cueSub { font-size:22px; color:var(--dim); margin-top:8px; min-height:1.4em; }
+  #stage.flash { box-shadow:inset 0 0 0 6px var(--acc); }
+  #stage.warn::after { content:""; position:absolute; inset:0; border-radius:20px; box-shadow:inset 0 0 0 6px var(--acc);
+    animation:pulse .25s ease-out; }
+  @keyframes pulse { from { opacity:1 } to { opacity:.35 } }
+
+  /* controls */
+  #controls { padding:8px 12px 12px; display:grid; gap:10px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row > .grow { flex:1; }
+  #start { font-size:22px; font-weight:700; padding:16px; background:var(--ok); border:none; color:#fff; }
+  #start.running { background:#c62828; }
+  #bpmVal { font-size:30px; font-weight:700; min-width:3ch; text-align:center; }
+  .lbl { color:var(--dim); font-size:14px; }
+  input[type=range] { width:100%; accent-color:var(--acc); }
+  .seg { display:flex; gap:4px; flex-wrap:wrap; }
+  .seg button { min-width:40px; padding:8px 0; }
+  #beats { flex:1; flex-wrap:nowrap; }
+  #beats button { flex:1; min-width:0; }
+  select { font:inherit; font-size:17px; background:#0d1014; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:4px 6px; }
+
+  /* settings */
+  #settings { background:var(--panel); border-radius:14px; border:1px solid var(--line); }
+  #settings summary { padding:12px 14px; cursor:pointer; color:var(--dim); }
+  .set { padding:4px 14px 14px; display:grid; gap:12px; }
+  .set h3 { margin:10px 0 0; font-size:15px; color:var(--acc); }
+  .set label { display:flex; gap:8px; align-items:center; }
+  .set input[type=checkbox] { width:22px; height:22px; accent-color:var(--acc); }
+  .set input[type=text] { flex:1; font:inherit; font-size:18px; padding:8px; border-radius:8px; border:1px solid var(--line);
+    background:#0d1014; color:var(--fg); min-width:0; }
+  .note { font-size:13px; color:var(--dim); }
+  .warnnote { color:#ffcc80; }
+
+  /* calibration */
+  #cal { position:fixed; inset:0; background:rgba(10,12,15,.96); display:none; flex-direction:column; padding:20px;
+    padding-top:calc(20px + env(safe-area-inset-top)); gap:14px; z-index:5; }
+  #cal.open { display:flex; }
+  #calPad { flex:1; border-radius:20px; background:#1d2a3a; display:flex; align-items:center; justify-content:center;
+    font-size:28px; text-align:center; padding:20px; touch-action:none; }
+  #calPad.hit { background:#2b4060; }
+
+  @media (min-width:700px) and (min-height:600px) {
+    body { max-width:700px; margin:0 auto; }
+  }
+</style>
+</head>
+<body>
+
+<div id="dots"></div>
+
+<div id="stage"><div id="cue" class="idle">1</div><div id="cueSub"></div></div>
+
+<div id="controls">
+  <button id="start">▶ Start</button>
+
+  <div class="row">
+    <button id="bpmDown">−</button>
+    <div class="grow" style="text-align:center"><span id="bpmVal">100</span> <span class="lbl">slag/min</span></div>
+    <button id="bpmUp">+</button>
+    <button id="tap">Knacka</button>
+  </div>
+  <input id="bpm" type="range" min="30" max="240" step="1" value="100">
+
+  <div class="row"><span class="lbl">Slag i takten</span><div class="seg" id="beats"></div></div>
+
+  <details id="settings">
+    <summary>Inställningar</summary>
+    <div class="set">
+      <h3>Ledtråd på ettan</h3>
+      <label><input type="checkbox" data-type="num"> Siffra 1 till <select id="numMax"></select></label>
+      <label><input type="checkbox" data-type="color"> Färg, antal <select id="colorCount"></select></label>
+      <label><input type="checkbox" data-type="side"> Vänster / höger (pil + ljud i det örat)</label>
+      <label><input type="checkbox" data-type="sound"> Ljud (pling, dunk, dubbel, svep)</label>
+      <label><input type="checkbox" data-type="word"> Ord eller bilder:</label>
+      <label><input type="text" id="words" placeholder="t.ex. 🤸 💃 hopp snurr"></label>
+      <div class="note">Ord och bilder skiljs med mellanslag. Emoji fungerar som bilder.</div>
+
+      <div class="row"><span class="lbl grow">Ledtråd var … takt</span><div class="seg" id="cueEvery"></div></div>
+      <div class="note">Slump: ledtråden kommer på en slumpad etta, i snitt varannan takt och aldrig mer än 3 takter utan.</div>
+      <div class="row"><span class="lbl grow">Takter utan ledtråd i början</span><div class="seg" id="countIn"></div></div>
+      <label><input type="checkbox" id="warn"> Förvarning slaget före (ljud + ring)</label>
+
+      <h3>Ljud</h3>
+      <div class="row"><span class="lbl">Volym</span><input class="grow" id="vol" type="range" min="0" max="1" step="0.05"></div>
+
+      <h3>Fördröjning (Bluetooth-lurar)</h3>
+      <div class="row"><span class="lbl">Bilden</span><input class="grow" id="delay" type="range" min="0" max="500" step="5"><span id="delayVal" style="min-width:5ch;text-align:right"></span></div>
+      <button id="calOpen">Mät: knacka i takt med klicken</button>
+      <div class="note">Trådlösa lurar spelar ljudet lite sent. Bilden väntas lika mycket så att den kommer samtidigt
+        som du hör slaget. Mät en gång per lurar.</div>
+
+      <div class="note" id="envNote"></div>
+      <div class="note">coachi <span id="ver"></span></div>
+    </div>
+  </details>
+</div>
+
+<div id="cal">
+  <div style="font-size:20px;font-weight:700">Knacka i takt med klicken</div>
+  <div class="note">Lyssna, och knacka på rutan när du hör varje klick. Efter 16 knackningar räknas fördröjningen ut.</div>
+  <div id="calPad">Tryck här för att börja</div>
+  <div id="calInfo" class="note"></div>
+  <div class="row"><button id="calSave" class="grow" disabled>Spara</button><button id="calClose" class="grow">Avbryt</button></div>
+</div>
+
+<script>
+'use strict';
+const VERSION = '0.2 (2026-12-20)';
+const $ = id => document.getElementById(id);
+
+// ---------- settings (kept in localStorage) ----------
+const DEFAULTS = {
+  bpm: 100, beats: 4, cueEvery: 1, countIn: 1, warn: true,
+  types: { num: true, color: true, side: true, sound: false, word: false },
+  numMax: 4, colorCount: 4, words: '🤸 💃 ⭐ 🔄',
+  vol: 0.8, delayMs: null,          // null = not measured yet: use what the browser reports
+};
+const KEY = 'coachi.settings';
+let S;
+try { S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}')); }
+catch (e) { S = Object.assign({}, DEFAULTS); }
+S.types = Object.assign({}, DEFAULTS.types, S.types);
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+const COLORS = [
+  { name: 'Röd', bg: '#e53935', fg: '#fff' }, { name: 'Blå', bg: '#1e88e5', fg: '#fff' },
+  { name: 'Grön', bg: '#43a047', fg: '#fff' }, { name: 'Gul', bg: '#fdd835', fg: '#111' },
+  { name: 'Lila', bg: '#8e24aa', fg: '#fff' }, { name: 'Orange', bg: '#fb8c00', fg: '#111' },
+];
+const SOUNDS = ['pling', 'dunk', 'dubbel', 'svep'];
+
+// ---------- audio ----------
+let ctx = null, master = null;
+function ensureAudio() {
+  if (!ctx) {
+    // iPhone: play even when the ring/mute switch is on silent (iOS 17+)
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    master = ctx.createGain();
+    master.gain.value = S.vol;
+    master.connect(ctx.destination);
+    // iOS unlock: a silent buffer started inside the tap
+    const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
+    s.buffer = b; s.connect(master); s.start(0);
+  }
+  if (ctx.state !== 'running') ctx.resume();
+}
+function out(pan) {
+  if (!pan || !ctx.createStereoPanner) return master;
+  const p = ctx.createStereoPanner();
+  p.pan.value = pan; p.connect(master);
+  return p;
+}
+// one tone with a fast attack and an exponential decay
+function tone(t, freq, dur, gain, { type = 'sine', pan = 0, to = null } = {}) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(out(pan));
+  o.start(t); o.stop(t + dur + 0.02);
+}
+const click = {
+  one:  t => tone(t, 1600, 0.06, 0.9),
+  beat: t => tone(t, 1000, 0.04, 0.6),
+  warn: t => { tone(t, 1000, 0.04, 0.5); tone(t, 700, 0.09, 0.35, { to: 1500, type: 'triangle' }); },
+};
+const cueSound = {
+  pling:  t => tone(t, 1760, 0.45, 0.6),
+  dunk:   t => tone(t, 180, 0.3, 1.0, { to: 60 }),
+  dubbel: t => { tone(t, 1250, 0.07, 0.6, { type: 'square' }); tone(t + 0.11, 1250, 0.07, 0.6, { type: 'square' }); },
+  svep:   t => tone(t, 400, 0.28, 0.6, { to: 1800, type: 'sawtooth' }),
+  side:   (t, pan) => { for (let i = 0; i < 3; i++) tone(t + i * 0.07, 1100, 0.05, 0.9, { type: 'square', pan }); },
+};
+
+// ---------- random cues: shuffle bags, so nothing repeats for long and nothing comes twice in a row ----------
+function makeBag(items) {
+  let bag = [], last = null;
+  return () => {
+    if (!bag.length) {
+      bag = items.slice();
+      for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+      if (bag.length > 1 && bag[bag.length - 1] === last) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+    }
+    return last = bag.pop();
+  };
+}
+let pickCue = () => null;
+function buildCues() {
+  const kinds = {};
+  if (S.types.num) kinds.num = makeBag(Array.from({ length: S.numMax }, (_, i) => ({ kind: 'num', text: String(i + 1) })));
+  if (S.types.color) kinds.color = makeBag(COLORS.slice(0, S.colorCount).map(c => ({ kind: 'color', text: c.name, c })));
+  if (S.types.side) kinds.side = makeBag([{ kind: 'side', text: '←', sub: 'Vänster', pan: -1 }, { kind: 'side', text: '→', sub: 'Höger', pan: 1 }]);
+  if (S.types.sound) kinds.sound = makeBag(SOUNDS.map(n => ({ kind: 'sound', text: '♪', sub: n, snd: n })));
+  const words = (S.words || '').split(/[\s,]+/).filter(Boolean);
+  if (S.types.word && words.length) kinds.word = makeBag(words.map(w => ({ kind: 'word', text: w })));
+  const names = Object.keys(kinds);
+  if (!names.length) { pickCue = () => null; return; }
+  // first a kind (each kind as often), then a value of that kind
+  const kindBag = makeBag(names);
+  pickCue = () => kinds[kindBag()]();
+}
+
+// ---------- scheduler: a worker ticks, the audio clock decides ----------
+const LOOKAHEAD = 0.15;          // seconds of sound planned ahead
+let running = false, nextTime = 0, count = 0, events = [];
+const ticker = new Worker(URL.createObjectURL(new Blob(
+  ['let id=null;onmessage=e=>{clearInterval(id);if(e.data)id=setInterval(()=>postMessage(0),25)}'],
+  { type: 'text/javascript' })));
+ticker.onmessage = () => schedule();
+
+// 'Slump': each bar decided once (the warning beat asks about the next bar before it comes):
+// a cue with chance 1/2, but never more than 3 bars in a row without one
+let randBars = new Map(), randQuiet = 0;
+function hasCue(bar) {
+  if (bar < S.countIn) return false;
+  if (S.cueEvery !== 'Slump') return (bar - S.countIn) % S.cueEvery === 0;
+  if (!randBars.has(bar)) {
+    const yes = randQuiet >= 3 || Math.random() < 0.5;
+    randQuiet = yes ? 0 : randQuiet + 1;
+    randBars.set(bar, yes);
+  }
+  return randBars.get(bar);
+}
+function schedule() {
+  while (nextTime < ctx.currentTime + LOOKAHEAD) {
+    const beat = count % S.beats, bar = Math.floor(count / S.beats);
+    const ev = { t: nextTime, beat, bar, cue: null, warn: false };
+    if (beat === 0) {
+      ev.cue = hasCue(bar) ? pickCue() : null;
+      click.one(nextTime);
+      if (ev.cue && ev.cue.snd) cueSound[ev.cue.snd](nextTime);
+      if (ev.cue && ev.cue.kind === 'side') cueSound.side(nextTime, ev.cue.pan);
+    } else if (S.warn && beat === S.beats - 1 && hasCue(bar + 1)) {
+      ev.warn = true; click.warn(nextTime);
+    } else {
+      click.beat(nextTime);
+    }
+    events.push(ev);
+    nextTime += 60 / S.bpm;
+    count++;
+  }
+}
+function start() {
+  ensureAudio();
+  buildCues();
+  count = 0; events = []; randBars = new Map(); randQuiet = 0;
+  nextTime = ctx.currentTime + 0.12;
+  running = true;
+  ticker.postMessage(1);
+  schedule();
+  wake(true);
+  $('start').textContent = '■ Stopp'; $('start').classList.add('running');
+}
+function stop() {
+  running = false;
+  ticker.postMessage(0);
+  wake(false);
+  // already planned sounds: silence them by swapping the output gain
+  if (master) { master.disconnect(); master = ctx.createGain(); master.gain.value = S.vol; master.connect(ctx.destination); }
+  events = [];
+  $('start').textContent = '▶ Start'; $('start').classList.remove('running');
+  showIdle();
+}
+
+// ---------- the screen follows the audio clock, moved by the delay ----------
+const delaySec = () => (S.delayMs != null ? S.delayMs : autoDelayMs()) / 1000;
+function autoDelayMs() {
+  if (!ctx) return 0;
+  return Math.round(((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000);
+}
+let cueShownBar = -1;
+function frame() {
+  requestAnimationFrame(frame);
+  if (!running || !events.length) return;
+  const now = ctx.currentTime - delaySec();
+  let ev = null;
+  while (events.length && events[0].t <= now) ev = events.shift();
+  if (ev) show(ev);
+}
+requestAnimationFrame(frame);
+
+function drawDots(active = -1, warn = false) {
+  const d = $('dots');
+  if (d.children.length !== S.beats) {
+    d.innerHTML = '';
+    for (let i = 0; i < S.beats; i++) { const e = document.createElement('div'); e.className = 'dot' + (i ? '' : ' one'); d.appendChild(e); }
+  }
+  [...d.children].forEach((e, i) => { e.classList.toggle('now', i === active); e.classList.toggle('warn', warn && i === active); });
+}
+function setCue(text, cls, sub = '', bg = '', fg = '') {
+  const c = $('cue');
+  c.textContent = text; c.className = cls;
+  $('cueSub').textContent = sub;
+  $('stage').style.background = bg; c.style.color = fg;
+}
+function show(ev) {
+  drawDots(ev.beat, ev.warn);
+  const st = $('stage');
+  st.classList.remove('warn');
+  if (ev.warn) { void st.offsetWidth; st.classList.add('warn'); }
+  if (ev.beat === 0) {
+    if (ev.cue) {
+      const q = ev.cue;
+      cueShownBar = ev.bar;
+      if (q.kind === 'color') setCue(q.text, 'word', '', q.c.bg, q.c.fg);
+      else setCue(q.text, q.kind === 'word' ? 'word' : '', q.sub || '');
+    } else if (cueShownBar < 0 || ev.bar - cueShownBar >= 1) {
+      cueShownBar = -1;
+      setCue('1', 'idle');
+    }
+  } else if (cueShownBar < 0) {
+    setCue(String(ev.beat + 1), 'idle');
+  }
+}
+function showIdle() { cueShownBar = -1; drawDots(); setCue('1', 'idle'); $('stage').classList.remove('warn'); }
+
+// ---------- keep the screen on ----------
+let lock = null;
+async function wake(on) {
+  try {
+    if (on && 'wakeLock' in navigator) lock = await navigator.wakeLock.request('screen');
+    else if (!on && lock) { await lock.release(); lock = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) wake(true); });
+
+// ---------- controls ----------
+function setBpm(v) {
+  S.bpm = Math.max(30, Math.min(240, Math.round(v)));
+  $('bpm').value = S.bpm; $('bpmVal').textContent = S.bpm; save();
+}
+$('start').onclick = () => running ? stop() : start();
+$('bpm').oninput = e => setBpm(+e.target.value);
+$('bpmDown').onclick = () => setBpm(S.bpm - 1);
+$('bpmUp').onclick = () => setBpm(S.bpm + 1);
+let taps = [];
+$('tap').onclick = () => {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now); taps = taps.slice(-7);
+  if (taps.length >= 3) setBpm(60000 * (taps.length - 1) / (taps[taps.length - 1] - taps[0]));
+};
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !$('cal').classList.contains('open') && e.target.tagName !== 'INPUT') { e.preventDefault(); $('start').click(); }
+});
+
+function seg(id, values, key, after) {
+  const box = $(id);
+  box.innerHTML = '';
+  values.forEach(v => {
+    const b = document.createElement('button');
+    b.textContent = v;
+    b.onclick = () => { S[key] = v; save(); mark(); if (after) after(); };
+    box.appendChild(b);
+  });
+  const mark = () => [...box.children].forEach((b, i) => b.classList.toggle('on', values[i] === S[key]));
+  mark();
+}
+// changing the bar while it runs: restart on the next bar line is simplest, so restart now
+const restartIfRunning = () => { if (running) { stop(); start(); } else showIdle(); };
+seg('beats', [2, 3, 4, 5, 6, 7, 8], 'beats', restartIfRunning);
+seg('cueEvery', [1, 2, 4, 'Slump'], 'cueEvery');
+seg('countIn', [0, 1, 2], 'countIn');
+
+function fillSelect(id, from, to, key) {
+  const s = $(id);
+  for (let i = from; i <= to; i++) s.add(new Option(i, i));
+  s.value = S[key];
+  s.onchange = () => { S[key] = +s.value; save(); buildCues(); };
+}
+fillSelect('numMax', 2, 9, 'numMax');
+fillSelect('colorCount', 2, COLORS.length, 'colorCount');
+document.querySelectorAll('input[data-type]').forEach(cb => {
+  cb.checked = !!S.types[cb.dataset.type];
+  cb.onchange = () => { S.types[cb.dataset.type] = cb.checked; save(); buildCues(); };
+});
+$('words').value = S.words;
+$('words').oninput = e => { S.words = e.target.value; save(); buildCues(); };
+$('warn').checked = S.warn;
+$('warn').onchange = e => { S.warn = e.target.checked; save(); };
+$('vol').value = S.vol;
+$('vol').oninput = e => { S.vol = +e.target.value; save(); if (master) master.gain.value = S.vol; };
+
+function showDelay() {
+  const ms = Math.round(delaySec() * 1000);
+  $('delay').value = ms;
+  $('delayVal').textContent = ms + ' ms' + (S.delayMs == null ? ' (auto)' : '');
+}
+$('delay').oninput = e => { S.delayMs = +e.target.value; save(); showDelay(); };
+
+// ---------- delay measurement: tap along with plain clicks ----------
+// Each tap is compared with the nearest click on the audio clock. The median says how much later the
+// clicks reach the ear (headphone delay + the hand), which is exactly how much later the picture should come.
+let cal = null;
+const CAL_TAPS = 16, CAL_SKIP = 4;
+$('calOpen').onclick = () => { if (running) stop(); $('cal').classList.add('open'); calReset(); };
+$('calClose').onclick = () => calEnd();
+$('calSave').onclick = () => { if (cal && cal.result != null) { S.delayMs = cal.result; save(); showDelay(); } calEnd(); };
+function calReset() {
+  cal = null;
+  $('calPad').textContent = 'Tryck här för att börja';
+  $('calInfo').textContent = ''; $('calSave').disabled = true;
+}
+function calEnd() { if (cal) { clearInterval(cal.timer); } cal = null; $('cal').classList.remove('open'); }
+$('calPad').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  ensureAudio();
+  // the tap's own time (event.timeStamp) moved onto the audio clock
+  const tapAt = ctx.currentTime - Math.max(0, performance.now() - e.timeStamp) / 1000;
+  const pad = $('calPad');
+  pad.classList.add('hit'); setTimeout(() => pad.classList.remove('hit'), 80);
+  if (!cal) {
+    const period = 60 / 100;
+    cal = { period, beats: [], offs: [], next: ctx.currentTime + 0.5, result: null };
+    cal.timer = setInterval(() => {
+      while (cal && cal.next < ctx.currentTime + LOOKAHEAD) { click.beat(cal.next); cal.beats.push(cal.next); cal.next += period; }
+    }, 25);
+    pad.textContent = 'Knacka med klicken…';
+    return;
+  }
+  if (!cal.beats.length) return;
+  let best = cal.beats[0];
+  for (const b of cal.beats) if (Math.abs(tapAt - b) < Math.abs(tapAt - best)) best = b;
+  let off = tapAt - best;
+  if (off < -0.15) off += cal.period;       // a long delay makes the tap land just before the next click
+  cal.offs.push(off);
+  const n = cal.offs.length;
+  if (n <= CAL_SKIP) { pad.textContent = `Bra, fortsätt… (${n}/${CAL_TAPS})`; return; }
+  const use = cal.offs.slice(CAL_SKIP).slice().sort((a, b) => a - b);
+  const med = use[Math.floor(use.length / 2)];
+  const spread = (use[Math.floor(use.length * 0.8)] - use[Math.floor(use.length * 0.2)]) * 1000;
+  pad.textContent = n >= CAL_TAPS ? 'Klart!' : `Fortsätt… (${n}/${CAL_TAPS})`;
+  if (n >= CAL_TAPS) {
+    clearInterval(cal.timer);
+    cal.result = Math.max(0, Math.min(500, Math.round(med * 1000 / 5) * 5));
+    $('calInfo').textContent = `Fördröjning: ${cal.result} ms (spridning ±${Math.round(spread / 2)} ms). ` +
+      (spread > 120 ? 'Ojämnt – gör gärna om.' : 'Spara för att använda den.');
+    $('calSave').disabled = false;
+  }
+});
+
+// ---------- start up ----------
+setBpm(S.bpm);
+showIdle();
+showDelay();
+$('ver').textContent = VERSION;
+$('settings').addEventListener('toggle', showDelay);
+{
+  const notes = [];
+  if (!window.isSecureContext) notes.push('Sidan öppnades med http: den fungerar inte offline och skärmen kan släckas. Installera från https-adressen.');
+  else if (!('wakeLock' in navigator)) notes.push('Den här webbläsaren kan inte hålla skärmen tänd.');
+  $('envNote').textContent = notes.join(' ');
+  $('envNote').classList.toggle('warnnote', notes.length > 0);
+}
+// offline: the service worker keeps a copy of the app on the phone
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data === 'updated') $('ver').textContent = VERSION + ' – ny version finns, öppna appen igen';
+  });
+}
+</script>
+</body>
+</html>
